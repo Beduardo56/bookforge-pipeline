@@ -1,0 +1,130 @@
+flowchart TD
+      %% ── External ──────────────────────────────────────────────
+      DOM(["🌐 Domínio Público\ndominiopublico.mec.gov.br"])
+      LLM(["🤖 LLM API\ngpt-4o-mini / Ollama"])
+
+      %% ── BRONZE ───────────────────────────────────────────────
+      subgraph BRONZE["  BRONZE  "]
+          direction TB
+          PDF[("pdfs/{code}.pdf")]
+          CAT_DOC[("catalog/{code}.json")]
+          CAT_RAW[("catalog_raw.json\nmetadata_raw.json")]
+          HASH_F[("bronze/{code}/hash.json")]
+      end
+
+      %% ── SILVER ───────────────────────────────────────────────
+      subgraph SILVER["  SILVER  "]
+          direction TB
+          HASHES[("hashes.json")]
+          DESC[("silver/{code}/description.json")]
+          TRANS[("silver/{code}/translation.json")]
+          DESC_T[("silver/{code}/desc_translation.json")]
+          COVER[("silver/{code}/cover.png")]
+          DOCS[("documents.jsonl\n(accumulated)")]
+          QUAR[("quarantine/{code}.json")]
+      end
+
+      %% ── GOLD ─────────────────────────────────────────────────
+      subgraph GOLD["  GOLD  "]
+          direction TB
+          LOC_J[("localized_catalog.json")]
+          UNI_J[("universal_metadata.json")]
+          LOC_P[("localized_catalog.parquet")]
+          UNI_P[("universal_metadata.parquet")]
+          BOOKS[("books.parquet")]
+          QR[("quality_report.json")]
+          SNAP[("runs/{run_id}/\n★ immutable snapshot")]
+      end
+
+      %% ── Scripts ──────────────────────────────────────────────
+      S01["s01_download"]
+      S02["s02_hash"]
+      S03["s03_describe"]
+      S04["s04_translate"]
+      S05["s05_translate_descriptions"]
+      S06["s06_covers"]
+      SC["run_silver_checks\n(Pydantic validation)"]
+      S07["s07_localized_catalog"]
+      S08["s08_universal_metadata"]
+      MERGE["merge on id"]
+      GC["run_gold_checks"]
+      SNAPS["snapshot_run"]
+
+      %% ── Ingest ───────────────────────────────────────────────
+      DOM -->|"HTTP scrape\ncurl-cffi + Playwright"| S01
+      S01 --> PDF
+      S01 --> CAT_DOC
+      S01 --> CAT_RAW
+
+      %% ── Bronze → Silver ──────────────────────────────────────
+      PDF --> S02
+      S02 --> HASH_F
+      S02 --> HASHES
+
+      PDF -->|"render page\nPyMuPDF"| S03
+      CAT_DOC --> S03
+      LLM -->|"vision completion\nPT description"| S03
+      S03 --> DESC
+
+      CAT_DOC --> S04
+      LLM -->|"title translation\nEN / ES / FR"| S04
+      S04 --> TRANS
+
+      DESC --> S05
+      LLM -->|"description translation\nEN / ES / FR"| S05
+      S05 --> DESC_T
+
+      PDF -->|"render page\nPyMuPDF"| S06
+      S06 --> COVER
+
+      %% ── Silver quality gate ───────────────────────────────────
+      HASH_F --> SC
+      CAT_DOC --> SC
+      CAT_RAW --> SC
+      DESC --> SC
+      SC -->|"pass"| DOCS
+      SC -->|"fail"| QUAR
+
+      %% ── Silver → Gold ────────────────────────────────────────
+      DOCS --> S07
+      TRANS --> S07
+      DESC_T --> S07
+      S07 --> LOC_J
+      S07 --> LOC_P
+
+      DOCS --> S08
+      CAT_RAW --> S08
+      COVER --> S08
+      S08 --> UNI_J
+      S08 --> UNI_P
+
+      LOC_P --> MERGE
+      UNI_P --> MERGE
+      MERGE --> BOOKS
+
+      %% ── Gold quality gate ─────────────────────────────────────
+      LOC_J --> GC
+      UNI_J --> GC
+      GC --> QR
+
+      %% ── Versioned snapshot ────────────────────────────────────
+      LOC_J --> SNAPS
+      UNI_J --> SNAPS
+      LOC_P --> SNAPS
+      UNI_P --> SNAPS
+      BOOKS --> SNAPS
+      QR --> SNAPS
+      SNAPS --> SNAP
+
+      %% ── Styles ───────────────────────────────────────────────
+      classDef bronze fill:#cd7f32,color:#fff,stroke:#8B4513
+      classDef silver fill:#6b7280,color:#fff,stroke:#374151
+      classDef gold   fill:#b8860b,color:#fff,stroke:#7a5c00
+      classDef script fill:#1e3a5f,color:#fff,stroke:#0f2035
+      classDef ext    fill:#374151,color:#fff,stroke:#111,stroke-dasharray:5 5
+
+      class PDF,CAT_DOC,CAT_RAW,HASH_F bronze
+      class HASHES,DESC,TRANS,DESC_T,COVER,DOCS,QUAR silver
+      class LOC_J,UNI_J,LOC_P,UNI_P,BOOKS,QR,SNAP gold
+      class S01,S02,S03,S04,S05,S06,SC,S07,S08,MERGE,GC,SNAPS script
+      class DOM,LLM ext
